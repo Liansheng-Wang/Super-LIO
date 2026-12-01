@@ -184,6 +184,9 @@ public:
     inv_resolution_ = 1.0 / resolution_;
     sub_resolution_ = resolution_ / 2.0;
     sub_inv_resolution_ = 1.0 / sub_resolution_;
+    // The tabulated distance bounds assume a 0.5 m coarse voxel.
+    const float scale = resolution_ / 0.5f;
+    hknn_distance_scale_sq_ = scale * scale;
   }
 
   void insert(const Points& cloud_world);
@@ -223,6 +226,7 @@ private:
   float inv_resolution_ = 1.0;
   float sub_resolution_ = 0.25;
   float sub_inv_resolution_ = 4.0;
+  float hknn_distance_scale_sq_ = 1.0f;
   std::size_t capacity_ = 1000000;
 
   bool reset_map_ = false;
@@ -291,7 +295,7 @@ void OctVoxMap<Point, Scalar>::insert(const Points& cloud_world){
         std::forward_as_tuple(pt, local_idx));
       grids_.insert(std::make_pair(key, data_.begin()));
       
-      if (data_.size() >= capacity_) {
+      if (data_.size() > capacity_) {
         grids_.erase(data_.back().first);
         data_.pop_back();
       }
@@ -373,7 +377,7 @@ void OctVoxMap<Point, Scalar>::getTopK(const Point& point, KNNHeapType& top_K) c
     }
 
     if (top_K.count == 5)
-      if (top_K.max_dist2_ < orders_min_dis2[group_idx]){
+      if (top_K.max_dist2_ < orders_min_dis2[group_idx] * hknn_distance_scale_sq_){
         break;
       }
 

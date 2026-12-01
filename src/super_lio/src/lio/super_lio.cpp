@@ -77,8 +77,6 @@ void SuperLIO::init(){
   }
   
   points_world_v3_.reserve(21000);
-  abcd_vec_.resize(20000);
-  effect_knn_idxs_.resize(20000);
   voxel_grid_fliter_.setLeafSize(g_voxel_fliter_size);
 
   state_fn_ = &SuperLIO::stateWaitKFInit;
@@ -209,143 +207,146 @@ void SuperLIO::stateProcess(){
 }
 
 
-void SuperLIO::caceData(){
-  if(!g_save_map) return;
-  auto state = kf_->GetNavState();
-  Eigen::Matrix4f transformation = Eigen::Matrix4f::Identity();
-  transformation.block<3, 3>(0, 0) = state.R.R_.cast<float>();
-  transformation.block<3, 1>(0, 3) = state.p.cast<float>();
+namespace {
 
-  if(g_if_filter){
-    pcl::transformPointCloud(*ds_undistort_, *world_pc_, transformation);
-  }else{
-    pcl::transformPointCloud(*scan_undistort_full_, *world_pc_, transformation);
+bool writeMapFile(const std::filesystem::path& temporary,
+                  const std::filesystem::path& destination,
+                  const PointCloudType& cloud) {
+  namespace fs = std::filesystem;
+  try {
+    if (pcl::io::savePCDFileBinary(temporary.string(), cloud) == 0) {
+      std::error_code error;
+      fs::rename(temporary, destination, error);
+      if (!error) {
+        return true;
+      }
+      LOG(ERROR) << "Cannot publish map " << destination << ": " << error.message();
+    } else {
+      LOG(ERROR) << "Cannot write map " << temporary;
+    }
+  } catch (const std::exception& error) {
+    LOG(ERROR) << "Cannot write map " << temporary << ": " << error.what();
   }
-
-  static int scan_wait_num = 0;
-  if(!world_pc_->empty()){
-    *point_map_ += *world_pc_;
-    scan_wait_num++;
-  }
-
-  if(g_pcd_save_interval < 0) {
-    scan_wait_num = 0;
-    return;
-  }
-
-  static bool rm_PCD_dir = false;
-  if(!rm_PCD_dir){
-    rm_PCD_dir = true;
-    std::string cmd = "rm -rf " + g_save_map_dir + "/PCD";
-    [[maybe_unused]] int res;
-    res = system(cmd.c_str());
-    cmd = "mkdir -p " + g_save_map_dir + "/PCD";
-    res = system(cmd.c_str());
-  }
-
-  if (point_map_->size() > 0 && scan_wait_num >= g_pcd_save_interval) {
-    pcd_index_++;
-    std::string map_name(std::string(g_save_map_dir + "/PCD/scans_") + std::to_string(pcd_index_) +
-                               std::string(".pcd"));
-    LOG(INFO) << GREEN << " ---> current scan saved to /PCD/scans_" << pcd_index_ << "  size:  " << point_map_->size() << RESET;
-    pcl::io::savePCDFileBinary(map_name, *point_map_);
-    point_map_->clear();
-    scan_wait_num = 0;
-  }
+  std::error_code unused;
+  fs::remove(temporary, unused);
+  return false;
 }
 
+}  // namespace
 
-void SuperLIO::ProcessCaceMap(){
+bool SuperLIO::ensureMapSession() {
   namespace fs = std::filesystem;
+  if (!map_session_dir_.empty()) {
+    return true;
+  }
 
-  std::string pcd_folder = g_save_map_dir + "/PCD";
-  std::string output_map_name = g_save_map_dir + "/" + g_map_name;
-
-  LOG(INFO) << YELLOW << " ---> Merging PCD fragments in: " << pcd_folder << RESET;
-
-  PointCloudType::Ptr merged_map(new PointCloudType());
-
-  int count = 0;
-  for (const auto& entry : fs::directory_iterator(pcd_folder)) {
-    if (entry.path().extension() == ".pcd" &&
-      entry.path().filename().string().find("scans_") != std::string::npos) {
-      PointCloudType::Ptr tmp_cloud(new PointCloudType());
-      if (pcl::io::loadPCDFile<PointType>(entry.path().string(), *tmp_cloud) == 0) {
-        *merged_map += *tmp_cloud;
-        count++;
-        // LOG(INFO) << GREEN << " ---> Merged: " << entry.path().filename().string() 
-        //           << "   size: " << tmp_cloud->size() << RESET;
-      } else {
-        LOG(WARNING) << RED << " ---> Failed to load: " << entry.path().string() << RESET;
+  const fs::path parent(g_save_map_dir);
+  std::error_code error;
+  fs::create_directories(parent, error);
+  if (!error) {
+    const auto stamp = std::chrono::system_clock::now().time_since_epoch().count();
+    // create_directory claims this name atomically if another instance is saving.
+    for (unsigned suffix = 0; suffix < 10; ++suffix) {
+      const auto path = parent / ("PCD-" + std::to_string(stamp) + "-" + std::to_string(suffix));
+      if (fs::create_directory(path, error)) {
+        map_session_dir_ = path;
+        return true;
+      }
+      if (error) {
+        break;
       }
     }
   }
-
-  LOG(INFO) << YELLOW << " ---> Total merged fragments: " << count << RESET;
-
-  PointCloudType filtered_map;
-
-  if(g_if_filter){
-    LOG(INFO) << YELLOW << " ---> Downsampling merged map before final save..." << RESET;
-    pcl::VoxelGrid<PointType> voxel_filter;
-    voxel_filter.setLeafSize(g_map_ds_size, g_map_ds_size, g_map_ds_size);
-    
-    voxel_filter.setInputCloud(merged_map);
-    voxel_filter.filter(filtered_map);
-  }else{
-    LOG(INFO) << YELLOW << " ---> Not Downsampling merged map before final save..." << RESET;
-    filtered_map = *merged_map;
-  }
-  
-  if (filtered_map.size() > 0) {
-    filtered_map.width = filtered_map.size();
-    filtered_map.height = 1;
-    filtered_map.is_dense = false;
-  }
-
-  pcl::io::savePCDFileBinary(output_map_name, filtered_map);
-
-  LOG(INFO) << GREEN << " ---> Final map saved to: " << output_map_name << RESET;
-  LOG(INFO) << GREEN << " ---> Final map size: " << filtered_map.size() << RESET;
+  LOG(ERROR) << "Cannot create an unused scan directory in " << parent << ": " << error.message();
+  return false;
 }
 
+bool SuperLIO::saveMapChunk() {
+  if (point_map_->empty()) {
+    return true;
+  }
+  if (!ensureMapSession()) {
+    return false;
+  }
+  const auto filename = "scans_" + std::to_string(saved_map_chunks_) + ".pcd";
+  if (!writeMapFile(map_session_dir_ / "pending.pcd", map_session_dir_ / filename, *point_map_)) {
+    return false;
+  }
+  ++saved_map_chunks_;
+  pending_map_scans_ = 0;
+  point_map_->clear();
+  return true;
+}
 
-void SuperLIO::saveMap(){
-  if(!g_save_map) return;
-  if(g_pcd_save_interval > 0){
-    LOG(INFO) << YELLOW << " ---> Saving last cace ... " << RESET;
-    if (point_map_->size() > 0) {
-      pcd_index_++;
-      std::string map_name(std::string(g_save_map_dir + "/PCD/scans_") + std::to_string(pcd_index_) +
-                                 std::string(".pcd"));
-      LOG(INFO) << GREEN << " ---> current scan saved to /PCD/scans_" << pcd_index_ << "  size:  " << point_map_->size() << RESET;
-      pcl::io::savePCDFileBinary(map_name, *point_map_);
-      point_map_->clear();
+void SuperLIO::caceData() {
+  if (!g_save_map) return;
+  const auto state = kf_->GetNavState();
+  Eigen::Matrix4f transformation = Eigen::Matrix4f::Identity();
+  transformation.block<3, 3>(0, 0) = state.R.R_.cast<float>();
+  transformation.block<3, 1>(0, 3) = state.p.cast<float>();
+  const auto& cloud = g_if_filter ? ds_undistort_ : scan_undistort_full_;
+  pcl::transformPointCloud(*cloud, *world_pc_, transformation);
+
+  if (!world_pc_->empty()) {
+    *point_map_ += *world_pc_;
+    ++pending_map_scans_;
+  }
+  if (g_pcd_save_interval > 0 &&
+      pending_map_scans_ >= static_cast<std::size_t>(g_pcd_save_interval)) {
+    saveMapChunk();
+  }
+}
+
+void SuperLIO::ProcessCaceMap() {
+  auto merged = std::make_shared<PointCloudType>();
+  for (std::size_t index = 0; index < saved_map_chunks_; ++index) {
+    const auto path = map_session_dir_ / ("scans_" + std::to_string(index) + ".pcd");
+    PointCloudType chunk;
+    if (pcl::io::loadPCDFile<PointType>(path.string(), chunk) != 0) {
+      LOG(ERROR) << "Cannot load map chunk " << path;
+      return;
     }
-    LOG(INFO) << GREEN << " ---> Save last cace success. " << RESET;
-    LOG(INFO) << YELLOW << " ---> Process cace map ... " << RESET;
-    ProcessCaceMap();
-    LOG(INFO) << GREEN << " ---> Process cace map success. " << RESET;
+    *merged += chunk;
+  }
+
+  PointCloudType filtered;
+  const PointCloudType* map = merged.get();
+  if (g_if_filter) {
+    pcl::VoxelGrid<PointType> voxel_filter;
+    voxel_filter.setLeafSize(g_map_ds_size, g_map_ds_size, g_map_ds_size);
+    voxel_filter.setInputCloud(merged);
+    voxel_filter.filter(filtered);
+    map = &filtered;
+  }
+
+  const auto output = std::filesystem::path(g_save_map_dir) /
+                      std::filesystem::path(g_map_name).relative_path();
+  if (writeMapFile(map_session_dir_ / "pending.pcd", output, *map)) {
+    LOG(INFO) << "Saved map " << output << " with " << map->size() << " points";
+  }
+}
+
+void SuperLIO::saveMap() {
+  if (!g_save_map || !point_map_) return;
+  if (g_pcd_save_interval > 0) {
+    if (saveMapChunk() && saved_map_chunks_ > 0) {
+      ProcessCaceMap();
+    }
     return;
   }
 
-  LOG(INFO) << YELLOW << " ---> Saving map..... " << RESET;
-  if(!point_map_->empty()){
-    std::string map_name = g_save_map_dir + "/" + g_map_name;
-    LOG(INFO) << YELLOW << " ---> Save map to: " << map_name << RESET;
-    pcl::VoxelGrid<PointType> voxel_fliter;
-    PointCloudType latst_map;
-    voxel_fliter.setInputCloud(point_map_);
-    voxel_fliter.setLeafSize(g_map_ds_size, g_map_ds_size, g_map_ds_size);
-    voxel_fliter.filter(latst_map);
-    if(latst_map.size() > 0){
-      latst_map.width = latst_map.size();
-      latst_map.height = 1;
-      latst_map.is_dense = false;
-    }
-    pcl::io::savePCDFileBinary(map_name, latst_map);
-    LOG(INFO) << GREEN << " ---> Save map success. File: " << map_name << RESET;
-    LOG(INFO) << GREEN << " ---> Map size: " << latst_map.size() << RESET;
+  if (point_map_->empty() || !ensureMapSession()) {
+    return;
+  }
+  pcl::VoxelGrid<PointType> voxel_filter;
+  voxel_filter.setLeafSize(g_map_ds_size, g_map_ds_size, g_map_ds_size);
+  voxel_filter.setInputCloud(point_map_);
+  PointCloudType map;
+  voxel_filter.filter(map);
+  const auto output = std::filesystem::path(g_save_map_dir) /
+                      std::filesystem::path(g_map_name).relative_path();
+  if (writeMapFile(map_session_dir_ / "pending.pcd", output, map)) {
+    LOG(INFO) << "Saved map " << output << " with " << map.size() << " points";
   }
 }
 
@@ -370,59 +371,53 @@ void SuperLIO::Propagation_Undistort(){
   static const M3 TLI_R = g_lidar_imu.R_;
   static const V3 TLI_t = g_lidar_imu.t_;
   const SE3 T_end = kf_->GetSE3();
-  const M3  R_inv = T_end.R_.transpose();
-  const V3  T_end_t = T_end.t_;
+  const M3 R_inv = T_end.R_.transpose();
+  const V3 T_end_t = T_end.t_;
   const double start_time = measures_.lidar.start_time;
-  auto& raw_pc = measures_.lidar.pc;
+  const auto& raw_pc = measures_.lidar.pc;
 
-  std::size_t ptsize = raw_pc->points.size();
-  scan_undistort_full_->resize(ptsize); 
+  propagate_rotations_.clear();
+  propagate_rotations_.reserve(propagate_states_.size());
+  for (const auto& state : propagate_states_) {
+    propagate_rotations_.emplace_back(state.R);
+  }
 
-  tbb::parallel_for(
-  tbb::blocked_range<size_t>(0, ptsize),
-  [&](const tbb::blocked_range<size_t>& r) {
-    M3 R_h, R_t; V3 p_h, v_h, acc_t, w_t;
-    for (size_t idx = r.begin(); idx < r.end(); ++idx) {  
-      auto& pt_full = scan_undistort_full_->points[idx];
-      const auto& pt = raw_pc->points[idx];
-      pt_full.intensity = pt.intensity;
-      double query_time = start_time + pt.offset_time;
-      if (query_time > propagate_states_.back().time) {
-        V3 raw(pt.x, pt.y, pt.z);
-        V3 eigen_point = TLI_R * raw + TLI_t;
-        pt_full.x = eigen_point[0];
-        pt_full.y = eigen_point[1];
-        pt_full.z = eigen_point[2];
-        continue;
-      }
-      auto match_iter = propagate_states_.begin();
-      for (auto iter = propagate_states_.begin(); iter != propagate_states_.end(); ++iter) {
-        auto next_iter = std::next(iter);
-        if (iter->time < query_time && next_iter->time >= query_time) {
-          match_iter = iter;
-          break;
+  const auto begin = propagate_states_.begin();
+  const auto end = propagate_states_.end();
+  const std::size_t ptsize = raw_pc->size();
+  scan_undistort_full_->resize(ptsize);
+
+  tbb::parallel_for(tbb::blocked_range<size_t>(0, ptsize),
+    [&](const tbb::blocked_range<size_t>& range) {
+      for (size_t idx = range.begin(); idx < range.end(); ++idx) {
+        auto& out = scan_undistort_full_->points[idx];
+        const auto& point = raw_pc->points[idx];
+        const V3 raw(point.x, point.y, point.z);
+        const V3 point_imu = TLI_R * raw + TLI_t;
+        const double time = start_time + point.offset_time;
+        V3 corrected = point_imu;
+        if (end - begin >= 2 && std::isfinite(time) && time <= (end - 1)->time) {
+          const auto right = std::lower_bound(begin + 1, end, time,
+              [](const DynamicState& state, double value) { return state.time < value; });
+          const auto left = right - 1;
+          const double dt = right->time - left->time;
+          if (dt > 0.0) {
+            const double tau = time - left->time;
+            const auto index = left - begin;
+            const M3 R = propagate_rotations_[index]
+                             .slerp(tau / dt, propagate_rotations_[index + 1])
+                             .toRotationMatrix();
+            const V3 p = left->p + left->v * tau + 0.5 * right->a * tau * tau;
+            corrected = R_inv * (R * point_imu + (p - T_end_t));
+          }
         }
+        out.x = corrected.x();
+        out.y = corrected.y();
+        out.z = corrected.z();
+        out.intensity = point.intensity;
       }
-      auto match_iter_n = std::next(match_iter);
-      double dt = match_iter_n->time - match_iter->time;
-      double tau = query_time - match_iter->time;
-      double s   = tau / dt;
-      R_h = match_iter->R;
-      R_t = match_iter_n->R;
-      p_h = match_iter->p;
-      v_h = match_iter->v;
-      acc_t = match_iter_n->a;
-      w_t = match_iter_n->w;
-      M3 R_i = Quat(R_h).slerp(s, Quat(R_t)).toRotationMatrix();
-      V3 p_i = p_h + v_h * tau + 0.5 * acc_t * tau * tau;
-      V3 t_ei = p_i - T_end_t;
-      V3 raw(pt.x, pt.y, pt.z);
-      V3 eigen_point = R_inv * (R_i * (TLI_R * raw + TLI_t) + t_ei);
-      pt_full.x = eigen_point[0];
-      pt_full.y = eigen_point[1];
-      pt_full.z = eigen_point[2];
-    }
-  });
+    });
+
 }
 
 
@@ -442,17 +437,20 @@ struct ThreadACC{
 void SuperLIO::Observe(){
   size_t ptsize = ds_undistort_->size();
   
-  static std::vector<float> _lengths;
   points_body_v3_.resize(ptsize);
-  _lengths.resize(ptsize);
+  point_ranges_.resize(ptsize);
 
   effect_knn_num_ = ptsize;
-  std::iota(effect_knn_idxs_.begin(), effect_knn_idxs_.begin() + ptsize, 0);
+  effect_mask_.resize(ptsize);
+  effect_knn_mask_.resize(ptsize);
+  abcd_vec_.resize(ptsize);
+  effect_knn_idxs_.resize(ptsize);
+  std::iota(effect_knn_idxs_.begin(), effect_knn_idxs_.end(), std::size_t{0});
 
   for(size_t i = 0; i < ptsize; ++i){
     const auto& point_body_pcl = ds_undistort_->points[i];
     points_body_v3_[i] = V3(point_body_pcl.x, point_body_pcl.y, point_body_pcl.z);
-    _lengths[i] = points_body_v3_[i].norm();
+    point_ranges_[i] = points_body_v3_[i].norm();
   }
 
   ivox_->reset_max_group();
@@ -471,7 +469,7 @@ void SuperLIO::Observe(){
         KNNHeapType top_K;
         auto& local_acc = tls_acc.local();
         for (size_t r_s = r.begin(); r_s < r.end(); ++r_s) {
-          int idx = effect_knn_idxs_[r_s];
+          const std::size_t idx = effect_knn_idxs_[r_s];
           V3& point_body = points_body_v3_[idx];
           V3 point_world = pose * point_body;
 
@@ -491,7 +489,7 @@ void SuperLIO::Observe(){
 
           auto& abcd = abcd_vec_[idx];
           scalar error;
-          effect_mask_[idx] = compute_error(abcd, point_world, _lengths[idx], error);
+          effect_mask_[idx] = compute_error(abcd, point_world, point_ranges_[idx], error);
           if(!effect_mask_[idx]) continue;
           
           {
@@ -519,16 +517,14 @@ void SuperLIO::Observe(){
 
     if(need_converge) return;
 
-    int _effect_knn_num = 0;
+    std::size_t kept = 0;
     for(size_t i = 0; i < effect_knn_num_; ++i){
-      int idx = effect_knn_idxs_[i];
+      const std::size_t idx = effect_knn_idxs_[i];
       if(!effect_knn_mask_[idx]) continue;
-      effect_knn_idxs_[_effect_knn_num] = idx;
-      _effect_knn_num++;
+      effect_knn_idxs_[kept++] = idx;
     }
 
-    // LOG(INFO) << "effect_knn_num_: " << effect_knn_num_ << ", _effect_knn_num: " << _effect_knn_num;
-    effect_knn_num_ = _effect_knn_num;
+    effect_knn_num_ = kept;
 
     iter_num++;
   });

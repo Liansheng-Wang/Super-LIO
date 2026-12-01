@@ -1,6 +1,8 @@
 
 
 #include <csignal>
+#include <cstdlib>
+#include <exception>
 #include <memory>
 
 #include <rclcpp/rclcpp.hpp>
@@ -18,11 +20,18 @@ void SigHandle(int sig) {
 int main(int argc, char** argv){
   rclcpp::init(argc, argv);
 
-  ROSWrapper::Ptr data_wrapper = std::make_shared<ROSWrapper>();
-  
-  auto lio = std::make_shared<SuperLIOReLoc>();
-  lio->setROSWrapper(data_wrapper);
-  lio->init();
+  ROSWrapper::Ptr data_wrapper;
+  std::shared_ptr<SuperLIOReLoc> lio;
+  try {
+    data_wrapper = std::make_shared<ROSWrapper>();
+    lio = std::make_shared<SuperLIOReLoc>();
+    lio->setROSWrapper(data_wrapper);
+    lio->init();
+  } catch (const std::exception& error) {
+    RCLCPP_ERROR(rclcpp::get_logger("relocation_node"), "%s", error.what());
+    rclcpp::shutdown();
+    return EXIT_FAILURE;
+  }
 
   auto timer = data_wrapper->create_wall_timer(
     std::chrono::milliseconds(2),

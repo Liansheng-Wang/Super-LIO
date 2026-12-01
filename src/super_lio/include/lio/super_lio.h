@@ -3,6 +3,7 @@
 #ifndef SUPER_LIO_H_
 #define SUPER_LIO_H_
 
+#include <cstdint>
 #include <queue>
 #include <vector>
 #include <iostream>
@@ -49,6 +50,8 @@ protected:
   virtual void UpdateMap();
   virtual void Output();
   void caceData();
+  bool ensureMapSession();
+  bool saveMapChunk();
   void ProcessCaceMap();
 
   using StateFn = void (SuperLIO::*)();
@@ -64,6 +67,7 @@ protected:
   bool flg_init_ = false;
   bool flg_first_scan_ = true;
   std::vector<DynamicState> propagate_states_;
+  std::vector<BASIC::Quat> propagate_rotations_;
   BASIC::CloudPtr scan_undistort_full_;
   BASIC::CloudPtr ds_undistort_;
   BASIC::CloudPtr point_map_, world_pc_, ds_world_;
@@ -73,12 +77,15 @@ protected:
 
   std::size_t effect_knn_num_ = 0;
   BASIC::VV3 points_world_v3_, points_body_v3_;
-  alignas(64) bool effect_mask_[20000] = {false};
-  alignas(64) bool effect_knn_mask_[20000] = {false};
-  std::vector<int> effect_knn_idxs_;
+  std::vector<uint8_t> effect_mask_;
+  std::vector<uint8_t> effect_knn_mask_;
+  std::vector<std::size_t> effect_knn_idxs_;
+  std::vector<float> point_ranges_;
   std::vector<std::pair<BASIC::M6, BASIC::V6>> H_R_;
   std::vector<std::array<double, 4>> abcd_vec_;
-  int pcd_index_ = -1;
+  std::filesystem::path map_session_dir_;
+  std::size_t pending_map_scans_ = 0;
+  std::size_t saved_map_chunks_ = 0;
 
   Timer time_record_;
 };

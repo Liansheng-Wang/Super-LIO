@@ -1,6 +1,7 @@
 
 #include "lio/super_lio_reloc.h"
 
+#include <stdexcept>
 #include <sys/resource.h>
 #include <tbb/parallel_for.h>
 #include <tbb/blocked_range.h>
@@ -10,6 +11,7 @@
 #include <pcl/registration/icp.h>
 #include <pcl/registration/ndt.h>
 #include <pcl/kdtree/kdtree_flann.h>
+#include <pcl/filters/filter.h>
 
 
 using namespace BASIC;
@@ -67,6 +69,7 @@ inline bool compute_error(
 
 
 void SuperLIOReLoc::init(){
+  map_loaded_ = false;
   ivox_.reset(new OctVoxMapType(OctVoxMapType::Options{g_ivox_resolution, g_ivox_capacity}));
   kf_.reset(new ESKF());
   data_wrapper_->setESKF(kf_);
@@ -79,15 +82,13 @@ void SuperLIOReLoc::init(){
   init_obs_data_.reset(new PointCloudType());
   
   points_world_v3_.reserve(21000);
-  abcd_vec_.resize(20000);
-  effect_knn_idxs_.resize(20000);
   voxel_grid_fliter_.setLeafSize(g_voxel_fliter_size);
 
-  LOG(INFO) << GREEN << " ---> [SuperLIO]: initialized." << RESET;
-
-  auto start_time = std::chrono::high_resolution_clock::now();
-  SuperLIOReLoc::map_init();
-  auto end_time = std::chrono::high_resolution_clock::now();
+  auto start_time = std::chrono::steady_clock::now();
+  if (!SuperLIOReLoc::map_init()) {
+    throw std::runtime_error("Relocalization requires a readable PCD map with finite points");
+  }
+  auto end_time = std::chrono::steady_clock::now();
   auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end_time - start_time);
   LOG(INFO) << GREEN << " ---> [SuperLIO]: Map init success. Time: " << duration.count() << " ms." << RESET;
 
@@ -96,17 +97,21 @@ void SuperLIOReLoc::init(){
 
 
 bool SuperLIOReLoc::map_init(){
-  static bool pcd_loaded = false;
-  if(pcd_loaded) return true;
+  if (map_loaded_) return true;
 
   std::string map_name = g_save_map_dir + "/" + g_map_name;
-  if(pcl::io::loadPCDFile<PointType>(map_name, *point_map_) == -1){
+  if (pcl::io::loadPCDFile<PointType>(map_name, *point_map_) != 0) {
     LOG(ERROR) << RED << " ---> Load map failed. File: " << map_name << RESET;
     return false;
   }
 
   std::vector<int> useless_indices;
+  point_map_->is_dense = false;
   pcl::removeNaNFromPointCloud(*point_map_, *point_map_, useless_indices);
+  if (point_map_->empty()) {
+    LOG(ERROR) << "Relocalization map has no finite points: " << map_name;
+    return false;
+  }
 
   VV3 point_map_v3;
   point_map_v3.reserve(point_map_->size());
@@ -121,10 +126,9 @@ bool SuperLIOReLoc::map_init(){
   LOG(INFO) << GREEN << " ---> Map size: " << point_map_->size() << RESET;
   ivox_->printInfo();
 
-  pcd_loaded = true;
-
   data_wrapper_->set_global_map(point_map_);
   data_wrapper_->set_initial_data(re_init_pose_, flg_get_init_guess_);
+  map_loaded_ = true;
   return true;
 }
 

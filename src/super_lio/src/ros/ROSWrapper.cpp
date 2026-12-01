@@ -1,4 +1,8 @@
 
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
 #include "ros/ROSWrapper.h"
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
 
@@ -6,6 +10,23 @@
 using namespace BASIC;
 
 namespace LI2Sup{
+
+namespace {
+
+void require_finite_vector(const std::vector<double>& values, std::size_t size, const char* name) {
+  if (values.size() != size ||
+      !std::all_of(values.begin(), values.end(), [](double x) { return std::isfinite(x); })) {
+    throw std::invalid_argument(std::string(name) + " has an invalid size or non-finite entry");
+  }
+}
+
+void require_positive(double value, const char* name) {
+  if (!std::isfinite(value) || value <= 0.0) {
+    throw std::invalid_argument(std::string(name) + " must be finite and positive");
+  }
+}
+
+}  // namespace
 
 void LoadParamFromRos(rclcpp::Node& node)
 {
@@ -82,8 +103,12 @@ void LoadParamFromRos(rclcpp::Node& node)
   // ================= extrinsic =================
   std::vector<double> extrinsic_lidar_imu;
   node.declare_parameter<std::vector<double>>(
-      "lio.extrinsic.lidar_imu", std::vector<double>(12, 0.0));
+      "lio.extrinsic.lidar_imu", {0.0, 0.0, 0.0,
+                                 1.0, 0.0, 0.0,
+                                 0.0, 1.0, 0.0,
+                                 0.0, 0.0, 1.0});
   node.get_parameter("lio.extrinsic.lidar_imu", extrinsic_lidar_imu);
+  require_finite_vector(extrinsic_lidar_imu, 12, "lio.extrinsic.lidar_imu");
 
   V3 __t(extrinsic_lidar_imu[0],
          extrinsic_lidar_imu[1],
@@ -99,6 +124,7 @@ void LoadParamFromRos(rclcpp::Node& node)
   node.declare_parameter<std::vector<double>>(
       "lio.extrinsic.odom_robo", std::vector<double>(6, 0.0));
   node.get_parameter("lio.extrinsic.odom_robo", extrinsic_odom_robo);
+  require_finite_vector(extrinsic_odom_robo, 6, "lio.extrinsic.odom_robo");
 
   __t = V3(extrinsic_odom_robo[0],
            extrinsic_odom_robo[1],
@@ -123,8 +149,9 @@ void LoadParamFromRos(rclcpp::Node& node)
   g_lidar_robo_yaw = temp_R_yaw.cast<scalar>();
 
   // ================= hash map =================
-  node.declare_parameter<int>("lio.hash_map.hash_capacity", 1000000);
-  node.get_parameter("lio.hash_map.hash_capacity", g_ivox_capacity);
+  const auto map_capacity = node.declare_parameter<int>("lio.hash_map.hash_capacity", 1000000);
+  require_positive(map_capacity, "lio.hash_map.hash_capacity");
+  g_ivox_capacity = map_capacity;
 
   node.declare_parameter<double>("lio.hash_map.vox_resolution", 0.5);
   node.get_parameter("lio.hash_map.vox_resolution", g_ivox_resolution);
@@ -133,7 +160,7 @@ void LoadParamFromRos(rclcpp::Node& node)
   node.declare_parameter<int>("lio.kf.kf_type", 0);
   node.get_parameter("lio.kf.kf_type", g_kf_type);
 
-  node.declare_parameter<int>("lio.kf.kf_max_iterations", 0);
+  node.declare_parameter<int>("lio.kf.kf_max_iterations", 4);
   node.get_parameter("lio.kf.kf_max_iterations", g_kf_max_iterations);
 
   node.declare_parameter<bool>("lio.kf.kf_align_gravity", false);
@@ -171,7 +198,7 @@ void LoadParamFromRos(rclcpp::Node& node)
   node.declare_parameter<bool>("lio.output.dense", false);
   node.get_parameter("lio.output.dense", g_visual_dense);
 
-  node.declare_parameter<int>("lio.output.pub_step", 0);
+  node.declare_parameter<int>("lio.output.pub_step", 1);
   node.get_parameter("lio.output.pub_step", g_pub_step);
 
   // ================= relocation =================
@@ -182,6 +209,16 @@ void LoadParamFromRos(rclcpp::Node& node)
   node.declare_parameter<std::vector<double>>(
       "lio.relocation.init_pose", std::vector<double>(6, 0.0));
   node.get_parameter("lio.relocation.init_pose", init_pose);
+  require_finite_vector(init_pose, 6, "lio.relocation.init_pose");
+
+  require_positive(g_filter_rate, "lio.sensor.filter_rate");
+  require_positive(g_voxel_fliter_size, "lio.sensor.voxel_fliter_size");
+  require_positive(g_gravity_norm, "lio.sensor.gravity_norm");
+  require_positive(g_ivox_resolution, "lio.hash_map.vox_resolution");
+  require_positive(g_kf_max_iterations, "lio.kf.kf_max_iterations");
+  if (g_visual_map) {
+    require_positive(g_pub_step, "lio.output.pub_step");
+  }
 
   g_init_px    = init_pose[0];
   g_init_py    = init_pose[1];
@@ -354,6 +391,10 @@ void ROSWrapper::imuHandler(const sensor_msgs::msg::Imu::SharedPtr msg){
                  msg->angular_velocity.y,
                  msg->angular_velocity.z);
 
+  if (!data.acc.allFinite() || !data.gyr.allFinite()) {
+    return;
+  }
+
   if (data.secs < last_timestamp_imu_) {
     LOG(WARNING) << "imu loop back, clear buffer";
     imu_buffer_.clear();
@@ -417,7 +458,7 @@ void ROSWrapper::imuHandler(const sensor_msgs::msg::Imu::SharedPtr msg){
 
 
 void ROSWrapper::livoxHandler(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg){
-  if(msg->point_num < 10) return;
+  if (msg->point_num < 10 || msg->point_num > msg->points.size()) return;
   LidarData lidar_data;
   std::size_t ptsize = msg->point_num;
   lidar_data.pc.reset(new pcl::PointCloud<LI2Sup::PointXTZIT>());
@@ -435,20 +476,24 @@ void ROSWrapper::livoxHandler(const livox_ros_driver2::msg::CustomMsg::SharedPtr
       }
     }
   }
+  if (lidar_data.pc->empty()) return;
   lidar_data.start_time = stampToSec(msg->header.stamp);
-  lidar_data.end_time   = lidar_data.start_time + offset_time;
+  lidar_data.end_time = lidar_data.start_time + offset_time;
   lidar_buffer_.push_back(lidar_data);
 }
 
 
 void ROSWrapper::stdMsgHandler(const sensor_msgs::msg::PointCloud2::SharedPtr msg){
-  if(msg->data.size() < 10) return;
+  if (msg->width == 0 || msg->height == 0 || msg->point_step == 0 ||
+      std::uint64_t{msg->width} * msg->point_step > msg->row_step ||
+      msg->row_step > msg->data.size() / msg->height) {
+    return;
+  }
   
   LidarData lidar_data;
   lidar_data.pc.reset(new pcl::PointCloud<LI2Sup::PointXTZIT>());
 
   double offset_time = 0.0;
-  double dis = 0.0;
 
   switch (g_lidar_type) {
 
@@ -457,13 +502,16 @@ void ROSWrapper::stdMsgHandler(const sensor_msgs::msg::PointCloud2::SharedPtr ms
     pcl::PointCloud<hesai_ros::Point> pl_orig;
     pcl::fromROSMsg(*msg, pl_orig);
     lidar_data.pc->reserve(pl_orig.size() / g_filter_rate + 1);
-    const double time_begin = pl_orig.points[0].timestamp;
+    if (pl_orig.empty() || !std::isfinite(pl_orig.front().timestamp)) return;
+    const double time_begin = pl_orig.front().timestamp;
     lidar_data.start_time = time_begin;
     for(std::size_t i = 0; i < pl_orig.size(); i += g_filter_rate)
     {
       auto& pt = pl_orig.points[i];
       if (!validPoint(pt.x, pt.y, pt.z)) continue;
-      offset_time = pt.timestamp - time_begin;
+      const double time = pt.timestamp - time_begin;
+      if (!std::isfinite(time)) continue;
+      offset_time = time;
       lidar_data.pc->emplace_back(
           pt.x, pt.y, pt.z, pt.intensity, offset_time);
     }
@@ -480,6 +528,7 @@ void ROSWrapper::stdMsgHandler(const sensor_msgs::msg::PointCloud2::SharedPtr ms
     for(std::size_t i = 0; i < pl_orig.size(); i += g_filter_rate){
       auto& pt = pl_orig.points[i];
       if (!validPoint(pt.x, pt.y, pt.z)) continue;
+      if (!std::isfinite(pt.time)) continue;
       offset_time = pt.time * 1e-6;
       lidar_data.pc->emplace_back(
           pt.x, pt.y, pt.z, 1.0, offset_time);
@@ -498,10 +547,12 @@ void ROSWrapper::stdMsgHandler(const sensor_msgs::msg::PointCloud2::SharedPtr ms
     for(std::size_t i = 0; i < pl_orig.size(); i += g_filter_rate){
       auto& pt = pl_orig.points[i];
       if (!validPoint(pt.x, pt.y, pt.z)) continue;
+      if (!std::isfinite(pt.time)) continue;
+      offset_time = pt.time;
       lidar_data.pc->emplace_back(
-          pt.x, pt.y, pt.z, pt.intensity, pt.time);
+          pt.x, pt.y, pt.z, pt.intensity, offset_time);
     }
-    lidar_data.end_time = lidar_data.start_time + lidar_data.pc->points.back().offset_time;
+    lidar_data.end_time = lidar_data.start_time + offset_time;
     break;
   }
   case OUSTER:
@@ -525,7 +576,7 @@ void ROSWrapper::stdMsgHandler(const sensor_msgs::msg::PointCloud2::SharedPtr ms
     return;
   }
   
-  lidar_buffer_.push_back(lidar_data);
+  if (!lidar_data.pc->empty()) lidar_buffer_.push_back(std::move(lidar_data));
 }
 
 

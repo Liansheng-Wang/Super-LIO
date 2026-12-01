@@ -33,6 +33,7 @@ private:
 
 private:
   BASIC::CloudPtr init_obs_data_;
+  bool map_loaded_ = false;
   bool flg_get_init_guess_ = false;
   BASIC::SE3 re_init_pose_;
 };
