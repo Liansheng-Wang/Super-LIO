@@ -48,21 +48,24 @@ Super-LIO is a robust and efficient LiDAR–Inertial Odometry (LIO) system desig
 
 ### Requirements
 
-Ubuntu 24(22).04 · C++20 · ROS Jazzy(Humble) · Eigen · PCL 
+Ubuntu 26.04 (ROS 2 Lyrical), Ubuntu 24.04 (ROS 2 Jazzy), or Ubuntu 22.04 (ROS 2 Humble) · C++20 · Eigen · PCL
 
 ### Dependencies
 
-glog · TBB
+glog · gflags · TBB
 
 ```bash
-sudo apt install libgoogle-glog-dev libtbb-dev
+sudo apt install libgoogle-glog-dev libgflags-dev libtbb-dev
 ```
+
+Source the ROS 2 installation and the workspace containing `livox_ros_driver2`
+before building. Its message interfaces are required for all LiDAR configurations.
 
 ### Build & Run
 ```bash
 git clone https://github.com/Liansheng-Wang/Super-LIO.git
 cd Super-LIO
-colcon build
+colcon build --symlink-install
 
 source install/setup.bash
 ros2 launch super_lio Livox_mid360.py

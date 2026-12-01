@@ -21,12 +21,15 @@ find_package(geometry_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
-find_package(pcl_ros REQUIRED)
+find_package(pcl_conversions REQUIRED)
+find_package(tf2_ros REQUIRED)
 find_package(livox_ros_driver2 REQUIRED)
 
 find_package(Eigen3 REQUIRED NO_MODULE)
 find_package(PCL REQUIRED)
-find_package(Glog REQUIRED)
+find_package(glog REQUIRED CONFIG)
+find_package(TBB REQUIRED)
+find_package(Threads REQUIRED)
 find_package(basic REQUIRED)
 
 
@@ -47,7 +50,6 @@ include_directories(
   3rdparty
   ${EIGEN3_INCLUDE_DIRS}
   ${PCL_INCLUDE_DIRS}
-  ${Glog_INCLUDE_DIRS}
 )
 
 file(GLOB_RECURSE LIO_LIB_SRC "src/lio/*.cpp" "src/ros/*.cpp")
@@ -55,26 +57,29 @@ file(GLOB_RECURSE LIO_LIB_HEADERS "include/lio/*.hpp" "include/lio/*.h")
 
 add_library(lio ${LIO_LIB_SRC} ${LIO_LIB_HEADERS})
 
-ament_target_dependencies(lio PUBLIC
-  rclcpp
-  std_msgs
-  geometry_msgs
-  sensor_msgs
-  visualization_msgs
-  nav_msgs
-  pcl_ros
-  livox_ros_driver2
-  basic
-  rosidl_default_runtime
-)
-
 target_link_libraries(lio PUBLIC
+  rclcpp::rclcpp
+  ${std_msgs_TARGETS}
+  ${geometry_msgs_TARGETS}
+  ${sensor_msgs_TARGETS}
+  ${visualization_msgs_TARGETS}
+  ${nav_msgs_TARGETS}
+  ${pcl_conversions_TARGETS}
+  tf2_ros::tf2_ros
+  ${livox_ros_driver2_TARGETS}
+  basic::basic
   Eigen3::Eigen
   ${PCL_LIBRARIES}
-  glog
-  pthread
+  glog::glog
+  TBB::tbb
+  Threads::Threads
   ${cpp_typesupport_target}
 )
+
+# Older pcl_conversions releases export include directories without a target.
+if(NOT pcl_conversions_TARGETS)
+  target_include_directories(lio PUBLIC ${pcl_conversions_INCLUDE_DIRS})
+endif()
 
 add_executable(super_lio_node src/apps/super_lio_node.cpp)
 target_link_libraries(super_lio_node
