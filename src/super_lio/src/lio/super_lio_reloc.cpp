@@ -1,6 +1,8 @@
 
 #include "lio/super_lio_reloc.h"
 
+#include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <sys/resource.h>
 #include <tbb/parallel_for.h>
@@ -140,13 +142,17 @@ bool SuperLIOReLoc::kf_init(){
   static V3 mean_gyro = V3::Zero();
   static V3 mean_acce = V3::Zero();
 
-  /// get init guess from ROS topic.
-  if(flg_get_init_guess_){
+  const auto reset_init_window = [&] {
     imu_cout = 0;
     init_frame_count = 0;
     init_obs_data_->clear();
-    mean_gyro = V3::Zero();
-    mean_acce = V3::Zero();
+    mean_gyro.setZero();
+    mean_acce.setZero();
+  };
+
+  /// get init guess from ROS topic.
+  if(flg_get_init_guess_){
+    reset_init_window();
     flg_get_init_guess_ = false;
     return false;
   }
@@ -181,9 +187,20 @@ bool SuperLIOReLoc::kf_init(){
     return false;
   }
 
+  const scalar acce_norm = mean_acce.norm();
+  const double scale = std::isfinite(acce_norm) && acce_norm > 0.0f
+                           ? g_gravity_norm / acce_norm
+                           : 0.0;
+  if (!(scale >= std::numeric_limits<float>::min() &&
+        scale <= std::numeric_limits<float>::max()) || !mean_gyro.allFinite()) {
+    LOG(WARNING) << "Invalid mean IMU acceleration or angular velocity during relocalization initialization";
+    reset_init_window();
+    return false;
+  }
+
   LOG(INFO) << YELLOW << " ---> INIT start... obs_data size: " << init_obs_data_->size() << " target size: " << point_map_->size() << RESET;
 
-  V3 gravity = - mean_acce * g_gravity_norm / mean_acce.norm();
+  V3 gravity = - mean_acce * g_gravity_norm / acce_norm;
   V3 ref_gravity(0, 0, - g_gravity_norm);
   M3 init_rot = Quat::FromTwoVectors(gravity, ref_gravity).toRotationMatrix();
   V3 n = init_rot.col(0);
@@ -227,12 +244,7 @@ bool SuperLIOReLoc::kf_init(){
   if (icp.hasConverged() == false || icp.getFitnessScore() > 1.5)
   // if (icp.hasConverged() == false)
   {
-    /// reset init state.
-    imu_cout = 0;
-    init_frame_count = 0;
-    init_obs_data_->clear();
-    mean_gyro = V3::Zero();
-    mean_acce = V3::Zero();
+    reset_init_window();
     LOG(INFO) << RED << " ---> Global ICP Converged Fail! FitnessScore: " << icp.getFitnessScore() << RESET;
     return false;
   } else{
@@ -250,8 +262,7 @@ bool SuperLIOReLoc::kf_init(){
   options.num_iterations_ = g_kf_max_iterations;
   options.quit_eps_ = g_kf_quit_eps;
 
-  float imu_scale = g_gravity_norm / mean_acce.norm();
-  kf_->SetInitialConditions(options, mean_gyro, V3::Zero(), imu_scale, ref_gravity);
+  kf_->SetInitialConditions(options, mean_gyro, V3::Zero(), static_cast<float>(scale), ref_gravity);
   auto state = kf_->GetSysState();
   /// The horizontal initial state of the imu in the robot coordinate system.
   state.R = SO3(init_guess_T.block<3, 3>(0, 0));

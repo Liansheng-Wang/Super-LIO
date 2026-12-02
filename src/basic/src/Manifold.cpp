@@ -452,6 +452,8 @@ V4 SE3::operator*(const V4& point) const noexcept{
 void SE3::update(const V6 &dxi){
   SE3 dT(dxi);
   T_ = dT.T() * T_;
+  R_ = T_.topLeftCorner<3,3>();
+  t_ = T_.topRightCorner<3,1>();
 }
 
 void SE3::updateRhs(const V6 &dxi){
@@ -487,14 +489,12 @@ M4 SE3::log(void) const noexcept{
   SO3 rotation(this->R());
   double o;
   M3 w_hat = rotation.log(&o);
-  M3 Vinv = M3::Identity();
-  if (o > 1e-12)
-  {
-    double c1 = std::sin(o);
-    double c2 = (1 - std::cos(o))/o;
-    double k1 = 1/o/o*(1 - 0.5*c1/c2);
-    Vinv += -0.5*w_hat + k1* w_hat*w_hat;
-  }
+  const double theta2 = o * o;
+  // Taylor expansion of the inverse left Jacobian near zero.
+  const double k1 = o < 1e-3
+                        ? 1.0 / 12.0 + theta2 / 720.0
+                        : (1.0 - 0.5 * o / std::tan(0.5 * o)) / theta2;
+  const M3 Vinv = M3::Identity() - 0.5 * w_hat + k1 * w_hat * w_hat;
   V3 v = Vinv * T_.topRightCorner<3,1>();
 
   M4 xi_hat = M4::Zero();

@@ -1,6 +1,8 @@
 
 #include "lio/super_lio.h"
 
+#include <cmath>
+#include <limits>
 #include <sys/resource.h>
 #include <tbb/parallel_for.h>
 #include <tbb/blocked_range.h>
@@ -126,7 +128,20 @@ bool SuperLIO::kf_init(){
     return false;
   }
 
-  V3 gravity = - mean_acce * g_gravity_norm / mean_acce.norm();
+  const scalar acce_norm = mean_acce.norm();
+  const double scale = std::isfinite(acce_norm) && acce_norm > 0.0f
+                           ? g_gravity_norm / acce_norm
+                           : 0.0;
+  if (!(scale >= std::numeric_limits<float>::min() &&
+        scale <= std::numeric_limits<float>::max()) || !mean_gyro.allFinite()) {
+    LOG(WARNING) << "Invalid mean IMU acceleration or angular velocity during initialization";
+    imu_cout = 0;
+    mean_gyro.setZero();
+    mean_acce.setZero();
+    return false;
+  }
+
+  V3 gravity = - mean_acce * g_gravity_norm / acce_norm;
   V3 ref_gravity(0, 0, - g_gravity_norm);
   M3 init_rot = Quat::FromTwoVectors(gravity, ref_gravity).toRotationMatrix();
   V3 n = init_rot.col(0);
@@ -146,8 +161,7 @@ bool SuperLIO::kf_init(){
   options.num_iterations_ = g_kf_max_iterations;
   options.quit_eps_ = g_kf_quit_eps;
 
-  float imu_scale = g_gravity_norm / mean_acce.norm();
-  kf_->SetInitialConditions(options, mean_gyro, V3::Zero(), imu_scale, ref_gravity);
+  kf_->SetInitialConditions(options, mean_gyro, V3::Zero(), static_cast<float>(scale), ref_gravity);
   auto state = kf_->GetSysState();
   state.R = SO3(rot);
   state.p = g_odom_robo.t_;        // By default, the robot frame is used as the reference origin.
