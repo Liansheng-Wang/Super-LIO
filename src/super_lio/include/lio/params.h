@@ -54,6 +54,7 @@ namespace LI2Sup{
   extern double g_imu_ng;
   extern double g_imu_nba;
   extern double g_imu_nbg;
+  extern double g_imu_time_back;
 
   extern BASIC::SE3 g_lidar_imu;      // lidar in imu frame
   extern BASIC::SE3 g_odom_robo;      // lidar in robot frame

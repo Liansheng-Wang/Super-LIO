@@ -100,6 +100,9 @@ void LoadParamFromRos(rclcpp::Node& node)
   node.declare_parameter<double>("lio.sensor.imu_nbg", 0.0);
   node.get_parameter("lio.sensor.imu_nbg", g_imu_nbg);
 
+  node.declare_parameter<double>("lio.sensor.imu_time_back", 0.5);
+  node.get_parameter("lio.sensor.imu_time_back", g_imu_time_back);
+
   // ================= extrinsic =================
   std::vector<double> extrinsic_lidar_imu;
   node.declare_parameter<std::vector<double>>(
@@ -395,7 +398,15 @@ void ROSWrapper::imuHandler(const sensor_msgs::msg::Imu::SharedPtr msg){
     return;
   }
 
-  if (data.secs < last_timestamp_imu_) {
+  if (data.secs <= last_timestamp_imu_) {
+    // A duplicate, late or badly stamped sample is dropped and the buffer kept. Only when the stamps stay
+    // behind for imu_time_back seconds is it a clock that went back (e.g. a looped bag).
+    if (imu_back_since_ < 0.0) imu_back_since_ = data.secs;
+    if (data.secs - imu_back_since_ < g_imu_time_back) {
+      LOG_EVERY_N(WARNING, 100) << "imu stamp not after the last one (duplicate, out of order or bad stamp), dropped";
+      return;
+    }
+    imu_back_since_ = -1.0;
     LOG(WARNING) << "imu loop back, clear buffer";
     imu_buffer_.clear();
     imu_buffer_.push_back(data);
@@ -404,6 +415,7 @@ void ROSWrapper::imuHandler(const sensor_msgs::msg::Imu::SharedPtr msg){
     return;
   }
 
+  imu_back_since_ = -1.0;
   imu_buffer_.push_back(data);
   last_timestamp_imu_ = data.secs;
 
@@ -590,7 +602,7 @@ bool ROSWrapper::sync_measure(MeasureGroup& meas){
     lidar_pushed_ = true;
   }
 
-  if(last_timestamp_lidar_ > meas.lidar.end_time){
+  if(last_timestamp_lidar_ >= meas.lidar.end_time){   // older than or the same as the last processed scan
     lidar_buffer_.pop_front();
     lidar_pushed_ = false;
     return false;
