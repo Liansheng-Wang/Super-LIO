@@ -2,6 +2,7 @@
 #include "lio/super_lio.h"
 
 #include <cmath>
+#include <chrono>
 #include <limits>
 #include <sys/resource.h>
 #include <tbb/parallel_for.h>
@@ -108,7 +109,10 @@ void SuperLIO::process(){
   if(!data_wrapper_->sync_measure(measures_)){
     return;
   }
+  const auto start = std::chrono::steady_clock::now();
   (this->*state_fn_)();
+  data_wrapper_->noteScanProcessed(
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
 }
 
 

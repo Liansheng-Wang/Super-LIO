@@ -26,6 +26,7 @@
 #include <visualization_msgs/msg/marker_array.hpp>
 #include <livox_ros_driver2/msg/custom_msg.hpp>
 #include <pcl_conversions/pcl_conversions.h>
+#include <diagnostic_updater/diagnostic_updater.hpp>
 
 /// msgs
 #include "super_lio/msg/cloud_pose.hpp"
@@ -84,6 +85,8 @@ public:
     return cb_sensor_;
   }
 
+  void noteScanProcessed(double ms);   // for /diagnostics (lio.output.diagnostics)
+
 private:
   void imuHandler(const sensor_msgs::msg::Imu::SharedPtr msg);
   void livoxHandler(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg);
@@ -91,6 +94,8 @@ private:
 
   void setupParams();
   void setupIO();
+  void noteScanIn();
+  void diagCheck(diagnostic_updater::DiagnosticStatusWrapper& stat);
 
 private:
   rclcpp::CallbackGroup::SharedPtr cb_sensor_;
@@ -105,6 +110,11 @@ private:
   double last_timestamp_lidar_ = -1.0;
 
   ESKF::Ptr eskf_{nullptr};
+
+  std::unique_ptr<diagnostic_updater::Updater> diag_;   // only with lio.output.diagnostics
+  double diag_last_imu_ = -1.0, diag_last_lidar_ = -1.0, diag_first_lidar_ = -1.0, diag_last_processed_ = -1.0;
+  int diag_scans_in_ = 0, diag_scans_done_ = 0;
+  double diag_ms_sum_ = 0.0, diag_ms_max_ = 0.0;
 
   nav_msgs::msg::Path path_;
   geometry_msgs::msg::PoseStamped msg2uav_;

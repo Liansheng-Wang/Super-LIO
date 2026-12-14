@@ -58,6 +58,9 @@ namespace LI2Sup{
 
   /// output
   bool g_2_robot    = false;
+  bool   g_diagnostics = false;
+  double g_diag_input_timeout = 1.0;
+  double g_diag_track_timeout = 2.0;
   bool g_2_plan_env_world = false; 
   bool g_2_plan_env_body  = false;
   bool g_2_ml_map = false;

@@ -75,6 +75,9 @@ namespace LI2Sup{
   
   /// output  
   extern bool g_2_robot;
+  extern bool   g_diagnostics;
+  extern double g_diag_input_timeout;
+  extern double g_diag_track_timeout;
   extern bool g_2_plan_env_world;
   extern bool g_2_plan_env_body;
   extern bool g_2_ml_map;

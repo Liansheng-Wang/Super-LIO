@@ -21,6 +21,7 @@ find_package(geometry_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
+find_package(diagnostic_updater REQUIRED)
 find_package(pcl_conversions REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(livox_ros_driver2 REQUIRED)
@@ -64,6 +65,7 @@ target_link_libraries(lio PUBLIC
   ${sensor_msgs_TARGETS}
   ${visualization_msgs_TARGETS}
   ${nav_msgs_TARGETS}
+  diagnostic_updater::diagnostic_updater
   ${pcl_conversions_TARGETS}
   tf2_ros::tf2_ros
   ${livox_ros_driver2_TARGETS}
