@@ -9,6 +9,9 @@
 
     lio.ros.lidar_topic: "/points_raw"
     lio.ros.imu_topic: "/imu_raw"
+    lio.ros.odom_topic: ""            # nav_msgs/Odometry whose twist bridges IMU gaps; "" = off
+    lio.ros.odom_imu_gap: 0.15        # s; once the IMU is silent this long, bridge with the odometry twist
+    lio.ros.odom_max_gap: 0.6         # s; no bridging beyond this much IMU silence
 
     lio.sensor.lidar_type: 5
     lio.sensor.blind: 2.0

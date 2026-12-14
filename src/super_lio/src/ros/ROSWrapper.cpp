@@ -61,6 +61,15 @@ void LoadParamFromRos(rclcpp::Node& node)
   node.declare_parameter<std::string>("lio.ros.imu_topic", "/imu");
   node.get_parameter("lio.ros.imu_topic", g_imu_topic);
 
+  node.declare_parameter<std::string>("lio.ros.odom_topic", "");
+  node.get_parameter("lio.ros.odom_topic", g_odom_topic);
+
+  node.declare_parameter<double>("lio.ros.odom_imu_gap", 0.15);
+  node.get_parameter("lio.ros.odom_imu_gap", g_odom_imu_gap);
+
+  node.declare_parameter<double>("lio.ros.odom_max_gap", 0.6);
+  node.get_parameter("lio.ros.odom_max_gap", g_odom_max_gap);
+
   node.declare_parameter<int>("lio.sensor.lidar_type", 0);
   node.get_parameter("lio.sensor.lidar_type", g_lidar_type);
 
@@ -359,6 +368,14 @@ void ROSWrapper::setupIO(){
             sub_opt);
   }
 
+  if (!g_odom_topic.empty()) {
+    sub_odom_ = this->create_subscription<nav_msgs::msg::Odometry>(
+        g_odom_topic,
+        rclcpp::QoS(rclcpp::KeepLast(100)),
+        std::bind(&ROSWrapper::odomHandler, this, std::placeholders::_1),
+        sub_opt);
+  }
+
   /// output ======================================
   pub_odom_ = this->create_publisher<nav_msgs::msg::Odometry>(
       "/lio/odom", 100);
@@ -454,6 +471,49 @@ void ROSWrapper::imuHandler(const sensor_msgs::msg::Imu::SharedPtr msg){
     pub_imu_odom_->publish(odom_imu);
     pub_robo_odom_->publish(odom_robo);
   }
+}
+
+
+void ROSWrapper::odomHandler(const nav_msgs::msg::Odometry::SharedPtr msg){
+  // The twist is in the message's child frame, taken as the robot frame of lio.extrinsic.odom_robo
+  // (identity by default: the IMU frame). Stored as the twist of the IMU frame.
+  const V3 w_r(msg->twist.twist.angular.x, msg->twist.twist.angular.y, msg->twist.twist.angular.z);
+  const V3 v_r(msg->twist.twist.linear.x, msg->twist.twist.linear.y, msg->twist.twist.linear.z);
+  if (!w_r.allFinite() || !v_r.allFinite()) return;
+  const M3 R_ir = g_odom_robo.R_;                        // robot frame in the IMU frame
+  const V3 t_ir = - g_odom_robo.R_ * g_odom_robo.t_;     // robot origin in the IMU frame
+  OdomSample s;
+  s.t = stampToSec(msg->header.stamp);
+  s.w = R_ir * w_r;
+  s.v = R_ir * v_r - s.w.cross(t_ir);
+  if (!odom_buffer_.empty() && s.t <= odom_buffer_.back().t) return;
+  odom_buffer_.push_back(s);
+  const double keep = std::max(5.0, g_odom_max_gap + 1.0);   // covers any gap that may be bridged
+  while (odom_buffer_.front().t < s.t - keep) odom_buffer_.pop_front();
+}
+
+
+bool ROSWrapper::odomTwist(double t_a, double t_b, std::vector<OdomSample>& segments) const {
+  constexpr double kMaxSpacing = 0.2;   // odometry samples further apart than this do not cover a gap
+  std::vector<const OdomSample*> in;
+  for (const auto& s : odom_buffer_) {
+    if (s.t >= t_a - kMaxSpacing && s.t <= t_b + kMaxSpacing) in.push_back(&s);
+  }
+  if (in.empty() || in.front()->t > t_a + kMaxSpacing || in.back()->t < t_b - kMaxSpacing) return false;
+  for (std::size_t i = 0; i + 1 < in.size(); ++i) {
+    if (in[i + 1]->t - in[i]->t > kMaxSpacing) return false;
+  }
+  // each sample holds until the next one; OdomSample::t is the segment length here
+  segments.clear();
+  double t = t_a;
+  for (std::size_t i = 0; i < in.size() && t < t_b; ++i) {
+    const double end = i + 1 < in.size() ? std::min(in[i + 1]->t, t_b) : t_b;
+    if (end > t) {
+      segments.push_back(OdomSample{end - t, in[i]->w, in[i]->v});
+      t = end;
+    }
+  }
+  return true;
 }
 
 

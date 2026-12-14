@@ -40,6 +40,9 @@ namespace LI2Sup{
   
   extern std::string g_imu_topic;
   extern std::string g_lidar_topic;
+  extern std::string g_odom_topic;
+  extern double g_odom_imu_gap;
+  extern double g_odom_max_gap;
 
   extern int   g_lidar_type;       // 1: mid360, 2: hesai16, 3: velo16, 4: velo32, 5: vel_nclt, 6: ls16 
   extern float g_blind2;

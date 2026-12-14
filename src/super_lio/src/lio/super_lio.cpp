@@ -378,7 +378,15 @@ void SuperLIO::Propagation_Undistort(){
   propagate_states_.emplace_back(kf_->GetDynamicState());
   kf_->SetObsTime(measures_.lidar.end_time);
   for (auto &imu : measures_.imu) {
+    if (bridgeImuGap(imu.secs)) {
+      kf_->SetLastImu(imu);
+      propagate_states_.emplace_back(kf_->GetDynamicState());
+      continue;
+    }
     kf_->Predict(imu);
+    propagate_states_.emplace_back(kf_->GetDynamicState());
+  }
+  if (bridgeImuGap(measures_.lidar.end_time)) {   // a gap up to the end of the scan
     propagate_states_.emplace_back(kf_->GetDynamicState());
   }
 
@@ -432,6 +440,25 @@ void SuperLIO::Propagation_Undistort(){
       }
     });
 
+}
+
+
+bool SuperLIO::bridgeImuGap(double t_b){
+  // Once the IMU has been silent for more than odom_imu_gap seconds (and at most odom_max_gap), the
+  // state is propagated to t_b with the odometry twist instead of one IMU step across the gap or no
+  // propagation at all. Scans inside a gap are processed as it goes, so it is bridged piecewise.
+  // Without odometry covering it nothing changes.
+  if (g_odom_topic.empty()) return false;
+  const double t_a = kf_->IntegratedUntil();
+  const double silent = t_b - kf_->LastImuSampleTime();
+  if (t_a < 0.0 || t_b <= t_a || silent <= g_odom_imu_gap || silent > g_odom_max_gap) return false;
+  std::vector<ROSWrapper::OdomSample> segments;
+  if (!data_wrapper_->odomTwist(t_a, t_b, segments)) return false;
+  for (const auto& s : segments) kf_->PropagateTwist(s.w, s.v, s.t);
+  kf_->AddGapNoise(t_b - t_a);
+  kf_->SetIntegratedUntil(t_b);
+  LOG_EVERY_N(WARNING, 20) << "imu silent for " << silent << " s, " << t_b - t_a << " s bridged with odometry";
+  return true;
 }
 
 

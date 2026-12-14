@@ -76,6 +76,15 @@ public:
   void SetObsTime(const double obs_time) { current_obs_time_ = obs_time; }
   void SetLastObsTime(const double obs_time) { last_obs_time_ = obs_time; }
 
+  // For bridging an IMU gap with odometry: the time the state is propagated to (< 0 before the first IMU
+  // sample), a propagation with a body twist, and moving that time / the last IMU sample past the gap.
+  double IntegratedUntil() const { return last_imu_time_ < 0 ? -1.0 : std::max(last_imu_time_, last_obs_time_); }
+  void PropagateTwist(const BASIC::V3& w_body, const BASIC::V3& v_body, double dt);
+  void AddGapNoise(double gap);
+  void SetIntegratedUntil(double t) { last_imu_time_ = t; current_time_ = t; }
+  void SetLastImu(const IMUData& imu) { last_imu_ = imu; }
+  double LastImuSampleTime() const { return last_imu_.secs; }   // the last real IMU sample used
+
   void SetX(const SysState& x);
 
   void SetCov(const COV& cov){ P_ = cov; }

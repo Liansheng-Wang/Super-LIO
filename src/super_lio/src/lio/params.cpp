@@ -23,6 +23,9 @@ namespace LI2Sup{
   
   string g_imu_topic;
   string g_lidar_topic;
+  string g_odom_topic;
+  double g_odom_imu_gap = 0.15;
+  double g_odom_max_gap = 0.6;
 
   int    g_lidar_type;
   float  g_blind2;
