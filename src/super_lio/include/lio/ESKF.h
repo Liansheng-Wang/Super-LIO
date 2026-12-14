@@ -1,6 +1,8 @@
 #ifndef ESKF_HPP_
 #define ESKF_HPP_
 
+#include <string>
+
 #include "basic/alias.h"
 #include "basic/Manifold.h"
 #include "common/ds.h"
@@ -83,6 +85,10 @@ public:
   BASIC::V3 GetGravity() const { return g_; }
 
   bool init_ = false;
+
+  // false if the nominal state or the covariance is not finite, or the covariance is not symmetric
+  // positive semi-definite (to rounding); why names the failure.
+  bool CheckNumerics(std::string& why) const;
   bool Predict(const IMUData& imu, DynamicState& state_imu, DynamicState& state_robot);
 
 private:

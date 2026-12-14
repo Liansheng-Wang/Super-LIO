@@ -67,6 +67,7 @@ namespace LI2Sup{
   extern int g_kf_type;            // 1: ESKF, 2: InESKF.
   extern int g_kf_max_iterations;
   extern bool g_kf_align_gravity;
+  extern bool g_kf_check_numerics;
   extern double g_kf_quit_eps;
 
   /// submaps

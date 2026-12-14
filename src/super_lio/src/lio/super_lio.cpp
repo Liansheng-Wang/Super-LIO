@@ -3,6 +3,8 @@
 
 #include <cmath>
 #include <limits>
+#include <stdexcept>
+#include <string>
 #include <sys/resource.h>
 #include <tbb/parallel_for.h>
 #include <tbb/blocked_range.h>
@@ -209,15 +211,27 @@ void SuperLIO::stateProcess(){
     time_record_.Evaluate([this](){Propagation_Undistort();}, "[Undistort]");
     time_record_.Evaluate([this]() { DownSample(); }, "[DownSample]");
     time_record_.Evaluate([this]() { Observe(); }, "[Observe]");
+    checkNumerics();
     time_record_.Evaluate([this]() { UpdateMap(); }, "[UpdateMap]");
   }else{
     Propagation_Undistort();
     DownSample();
     Observe();
+    checkNumerics();
     UpdateMap();
   }
   Output();
   caceData();
+}
+
+
+void SuperLIO::checkNumerics() {
+  if (!g_kf_check_numerics) return;
+  std::string why;
+  if (!kf_->CheckNumerics(why)) {
+    // before this scan is mapped or published; the node exits with an error
+    throw std::runtime_error("filter numerical failure after the update: " + why);
+  }
 }
 
 

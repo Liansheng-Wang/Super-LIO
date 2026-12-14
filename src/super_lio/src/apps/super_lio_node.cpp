@@ -1,5 +1,7 @@
 
 
+#include <cstdlib>
+#include <exception>
 #include <memory>
 
 #include <rclcpp/rclcpp.hpp>
@@ -25,11 +27,17 @@ int main(int argc, char** argv){
     data_wrapper->getSensorCallbackGroup()
   );
 
-  rclcpp::spin(data_wrapper);
+  int rc = 0;
+  try {
+    rclcpp::spin(data_wrapper);
+  } catch (const std::exception& error) {
+    RCLCPP_ERROR(rclcpp::get_logger("super_lio_node"), "%s", error.what());
+    rc = EXIT_FAILURE;
+  }
 
   lio->saveMap();
   lio->printTimeRecord();
 
   rclcpp::shutdown();
-  return 0;
+  return rc;
 }

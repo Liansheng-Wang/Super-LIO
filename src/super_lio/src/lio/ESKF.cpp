@@ -1,5 +1,7 @@
 #include "lio/ESKF.h"
 
+#include <Eigen/Eigenvalues>
+
 using namespace BASIC;
 
 namespace LI2Sup{
@@ -94,6 +96,34 @@ void ESKF::SetX(const SysState& x) {
   fw_R_ = R_;
   fw_p_ = p_;
   fw_v_ = v_;
+}
+
+
+bool ESKF::CheckNumerics(std::string& why) const {
+  if (!R_.R_.allFinite() || !p_.allFinite() || !v_.allFinite() || !bg_.allFinite() ||
+      !ba_.allFinite() || !g_.allFinite()) {
+    why = "state not finite";
+    return false;
+  }
+  if (!P_.allFinite()) {
+    why = "covariance not finite";
+    return false;
+  }
+  const M18d P = P_.cast<double>();
+  const double scale = std::max(1e-12, P.cwiseAbs().maxCoeff());
+  const double asym = (P - P.transpose()).cwiseAbs().maxCoeff() / scale;
+  if (asym > 1e-3) {
+    why = "covariance not symmetric (relative asymmetry " + std::to_string(asym) + ")";
+    return false;
+  }
+  const Eigen::SelfAdjointEigenSolver<M18d> es(0.5 * (P + P.transpose()), Eigen::EigenvaluesOnly);
+  const double min_eig = es.eigenvalues().minCoeff();
+  if (es.info() != Eigen::Success || min_eig < -1e-6 * scale) {
+    why = "covariance not positive semi-definite (min eigenvalue " + std::to_string(min_eig) +
+          ", max |P| " + std::to_string(scale) + ")";
+    return false;
+  }
+  return true;
 }
 
 
