@@ -23,6 +23,8 @@ namespace LI2Sup{
   
   string g_imu_topic;
   string g_lidar_topic;
+  int g_max_imu_buffer = 0;
+  int g_max_lidar_buffer = 0;
 
   int    g_lidar_type;
   float  g_blind2;
@@ -64,6 +66,7 @@ namespace LI2Sup{
   bool g_visual_map = true;
   bool g_visual_dense = false;
   int  g_pub_step;
+  int  g_max_path_poses = 0;
 
   /// for planner
   bool g_planner_enable;

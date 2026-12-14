@@ -88,6 +88,7 @@ private:
   void imuHandler(const sensor_msgs::msg::Imu::SharedPtr msg);
   void livoxHandler(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg);
   void stdMsgHandler(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+  void pushLidar(LidarData&& lidar_data);
 
   void setupParams();
   void setupIO();

@@ -9,6 +9,8 @@
 
     lio.ros.lidar_topic: "/livox/lidar"
     lio.ros.imu_topic: "/livox/imu"
+    lio.ros.max_imu_buffer: 0       # samples kept while processing stalls; oldest dropped beyond it, 0 = unbounded
+    lio.ros.max_lidar_buffer: 0     # scans kept while processing stalls; oldest dropped beyond it, 0 = unbounded
 
     lio.sensor.lidar_type: 1
     lio.sensor.blind: 2.0
@@ -45,5 +47,6 @@
     lio.output.map: true
     lio.output.dense: true
     lio.output.pub_step: 1
+    lio.output.max_path_poses: 0    # /lio/path keeps the newest N poses, 0 = all
 
     lio.eva.timer: true
