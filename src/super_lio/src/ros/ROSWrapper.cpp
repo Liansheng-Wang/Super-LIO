@@ -713,49 +713,6 @@ void ROSWrapper::pub_cloud2planner(const CloudPtr& pc, double time){
 }
 
 
-void ROSWrapper::pub_cloud_body_pose(const CloudPtr& pc, 
-  const NavState& state)
-{
-  static auto pub_cloud_body_pose_ =
-    this->create_publisher<super_lio::msg::CloudPose>(
-        "/lio/body/cloud_pose", 10);
-  super_lio::msg::CloudPose cloud_pose;
-  pcl::toROSMsg(*pc, cloud_pose.cloud);
-  cloud_pose.cloud.header.stamp = toRosTime(state.timestamp); 
-  cloud_pose.pose.position.x = state.p[0];
-  cloud_pose.pose.position.y = state.p[1];
-  cloud_pose.pose.position.z = state.p[2];
-  V4 temp_q = state.R.coeffs();
-  cloud_pose.pose.orientation.x = temp_q[0];
-  cloud_pose.pose.orientation.y = temp_q[1];
-  cloud_pose.pose.orientation.z = temp_q[2];
-  cloud_pose.pose.orientation.w = temp_q[3];
-
-  pub_cloud_body_pose_->publish(cloud_pose);
-}
-
-
-void ROSWrapper::pub_cloud_world_pose(const CloudPtr& pc, 
-   const NavState& state)
-{
-  static auto pub_cloud_world_pose_ =
-    this->create_publisher<super_lio::msg::CloudPose>(
-        "/lio/world/cloud_pose", 10);
-  super_lio::msg::CloudPose cloud_pose;
-  pcl::toROSMsg(*pc, cloud_pose.cloud);
-  cloud_pose.cloud.header.stamp = toRosTime(state.timestamp);  
-  cloud_pose.pose.position.x = state.p[0];
-  cloud_pose.pose.position.y = state.p[1];
-  cloud_pose.pose.position.z = state.p[2];
-  V4 temp_q = state.R.coeffs();
-  cloud_pose.pose.orientation.x = temp_q[0];
-  cloud_pose.pose.orientation.y = temp_q[1];
-  cloud_pose.pose.orientation.z = temp_q[2];
-  cloud_pose.pose.orientation.w = temp_q[3];
-  pub_cloud_world_pose_->publish(cloud_pose);
-}
-
-
 void ROSWrapper::pub_processing_time(double time, 
   double current_time, double mean_time, double std_time)
 {
