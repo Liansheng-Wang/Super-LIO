@@ -37,6 +37,7 @@
     lio.kf.kf_max_iterations: 4
     lio.kf.kf_align_gravity: true
     lio.kf.kf_quit_eps: 0.001
+    lio.kf.check_numerics: false   # true: stop the node with an error if the filter state or covariance goes non-finite / not PSD
 
     lio.submap.submap_resolution: 0.5
     lio.submap.submap_capacity: 1000000

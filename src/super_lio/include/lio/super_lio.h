@@ -47,6 +47,7 @@ protected:
   void Propagation_Undistort();
   void DownSample();
   void Observe();
+  void checkNumerics();
   virtual void UpdateMap();
   virtual void Output();
   void caceData();
