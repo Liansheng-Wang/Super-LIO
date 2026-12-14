@@ -45,6 +45,7 @@ protected:
   virtual bool kf_init();
   virtual bool map_init();
   void Propagation_Undistort();
+  bool bridgeImuGap(double t_b);
   void DownSample();
   void Observe();
   virtual void UpdateMap();

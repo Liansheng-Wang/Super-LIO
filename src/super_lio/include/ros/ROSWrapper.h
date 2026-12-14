@@ -84,10 +84,19 @@ public:
     return cb_sensor_;
   }
 
+  struct OdomSample {
+    double t;
+    BASIC::V3 w, v;   // angular and linear velocity of the IMU frame, in the IMU frame
+  };
+  // The odometry twist from t_a to t_b as piecewise-constant segments (t = segment length); false if
+  // the odometry (lio.ros.odom_topic) does not cover the interval.
+  bool odomTwist(double t_a, double t_b, std::vector<OdomSample>& segments) const;
+
 private:
   void imuHandler(const sensor_msgs::msg::Imu::SharedPtr msg);
   void livoxHandler(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg);
   void stdMsgHandler(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+  void odomHandler(const nav_msgs::msg::Odometry::SharedPtr msg);
 
   void setupParams();
   void setupIO();
@@ -97,6 +106,8 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr sub_imu_;
   rclcpp::Subscription<livox_ros_driver2::msg::CustomMsg>::SharedPtr sub_lidar_;
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr sub_lidar_std_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr sub_odom_;
+  std::deque<OdomSample> odom_buffer_;
 
   std::deque<IMUData>   imu_buffer_;
   std::deque<LidarData> lidar_buffer_;

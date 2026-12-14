@@ -97,6 +97,27 @@ void ESKF::SetX(const SysState& x) {
 }
 
 
+void ESKF::PropagateTwist(const V3& w_body, const V3& v_body, double dt) {
+  const scalar h = static_cast<scalar>(dt);
+  p_ += R_.R_ * (SO3::Exp(w_body, 0.5f * h).R_ * v_body) * h;   // velocity at the middle of the step
+  R_ = R_ * SO3::Exp(w_body, h);
+  v_ = R_.R_ * v_body;
+  body_omega_ = w_body;
+  global_acc_.setZero();
+}
+
+
+void ESKF::AddGapNoise(double gap) {
+  // The process noise that IMU steps of 0.02 s would add over the gap, on rotation, velocity and also
+  // position: without it the prior keeps its pre-gap position confidence and the next scan cannot
+  // correct the odometry's error.
+  const scalar k = static_cast<scalar>(gap * 0.02);
+  P_.template block<3, 3>(0, 0).diagonal().array() += Q_(0, 0) * k;
+  P_.template block<3, 3>(3, 3).diagonal().array() += Q_(3, 3) * k;
+  P_.template block<3, 3>(6, 6).diagonal().array() += Q_(3, 3) * k;
+}
+
+
 void ESKF::BuildNoise(const Options& options) {
   double et = options.gyro_var_;
   double ev = options.acce_var_;
