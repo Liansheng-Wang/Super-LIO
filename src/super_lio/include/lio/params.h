@@ -40,6 +40,8 @@ namespace LI2Sup{
   
   extern std::string g_imu_topic;
   extern std::string g_lidar_topic;
+  extern int g_max_imu_buffer;
+  extern int g_max_lidar_buffer;
 
   extern int   g_lidar_type;       // 1: mid360, 2: hesai16, 3: velo16, 4: velo32, 5: vel_nclt, 6: ls16 
   extern float g_blind2;
@@ -81,6 +83,7 @@ namespace LI2Sup{
   extern bool g_visual_map;
   extern bool g_visual_dense;
   extern int  g_pub_step;
+  extern int  g_max_path_poses;
 
   /// for planner
   extern bool g_planner_enable;

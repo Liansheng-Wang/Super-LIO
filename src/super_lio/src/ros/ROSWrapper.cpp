@@ -61,6 +61,12 @@ void LoadParamFromRos(rclcpp::Node& node)
   node.declare_parameter<std::string>("lio.ros.imu_topic", "/imu");
   node.get_parameter("lio.ros.imu_topic", g_imu_topic);
 
+  node.declare_parameter<int>("lio.ros.max_imu_buffer", 0);
+  node.get_parameter("lio.ros.max_imu_buffer", g_max_imu_buffer);
+
+  node.declare_parameter<int>("lio.ros.max_lidar_buffer", 0);
+  node.get_parameter("lio.ros.max_lidar_buffer", g_max_lidar_buffer);
+
   node.declare_parameter<int>("lio.sensor.lidar_type", 0);
   node.get_parameter("lio.sensor.lidar_type", g_lidar_type);
 
@@ -200,6 +206,9 @@ void LoadParamFromRos(rclcpp::Node& node)
 
   node.declare_parameter<int>("lio.output.pub_step", 1);
   node.get_parameter("lio.output.pub_step", g_pub_step);
+
+  node.declare_parameter<int>("lio.output.max_path_poses", 0);
+  node.get_parameter("lio.output.max_path_poses", g_max_path_poses);
 
   // ================= relocation =================
   node.declare_parameter<bool>("lio.relocation.update_map", false);
@@ -406,6 +415,10 @@ void ROSWrapper::imuHandler(const sensor_msgs::msg::Imu::SharedPtr msg){
 
   imu_buffer_.push_back(data);
   last_timestamp_imu_ = data.secs;
+  if (g_max_imu_buffer > 0 && imu_buffer_.size() > static_cast<std::size_t>(g_max_imu_buffer)) {
+    imu_buffer_.pop_front();   // processing stalled or no lidar: drop the oldest sample
+    LOG_EVERY_N(WARNING, 1000) << "imu buffer full (" << g_max_imu_buffer << "), oldest samples dropped";
+  }
 
   DynamicState imu_state, robo_state;
   if(eskf_->Predict(data, imu_state, robo_state)){
@@ -479,7 +492,7 @@ void ROSWrapper::livoxHandler(const livox_ros_driver2::msg::CustomMsg::SharedPtr
   if (lidar_data.pc->empty()) return;
   lidar_data.start_time = stampToSec(msg->header.stamp);
   lidar_data.end_time = lidar_data.start_time + offset_time;
-  lidar_buffer_.push_back(lidar_data);
+  pushLidar(std::move(lidar_data));
 }
 
 
@@ -576,7 +589,17 @@ void ROSWrapper::stdMsgHandler(const sensor_msgs::msg::PointCloud2::SharedPtr ms
     return;
   }
   
-  if (!lidar_data.pc->empty()) lidar_buffer_.push_back(std::move(lidar_data));
+  if (!lidar_data.pc->empty()) pushLidar(std::move(lidar_data));
+}
+
+
+void ROSWrapper::pushLidar(LidarData&& lidar_data){
+  lidar_buffer_.push_back(std::move(lidar_data));
+  if (g_max_lidar_buffer > 0 && lidar_buffer_.size() > static_cast<std::size_t>(g_max_lidar_buffer)) {
+    lidar_buffer_.pop_front();   // processing stalled or no imu: drop the oldest scan
+    lidar_pushed_ = false;       // sync_measure may have taken it already
+    LOG_EVERY_N(WARNING, 10) << "lidar buffer full (" << g_max_lidar_buffer << "), oldest scans dropped";
+  }
 }
 
 
@@ -661,6 +684,9 @@ void ROSWrapper::pub_odom(const NavState& state){
     geometry_msgs::msg::PoseStamped point;
     point.pose = odom.pose.pose;
     path_.poses.push_back(point);
+    if (g_max_path_poses > 0 && path_.poses.size() > static_cast<std::size_t>(g_max_path_poses)) {
+      path_.poses.erase(path_.poses.begin());
+    }
     pub_path_->publish(path_);
     last_path_point_ = robo_position;
   }
