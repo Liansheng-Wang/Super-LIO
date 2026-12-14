@@ -67,7 +67,7 @@ void LoadParamFromRos(rclcpp::Node& node)
   node.declare_parameter<double>("lio.ros.odom_imu_gap", 0.15);
   node.get_parameter("lio.ros.odom_imu_gap", g_odom_imu_gap);
 
-  node.declare_parameter<double>("lio.ros.odom_max_gap", 0.6);
+  node.declare_parameter<double>("lio.ros.odom_max_gap", 1.5);
   node.get_parameter("lio.ros.odom_max_gap", g_odom_max_gap);
 
   node.declare_parameter<int>("lio.sensor.lidar_type", 0);
