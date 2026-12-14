@@ -37,6 +37,7 @@ namespace LI2Sup{
   double g_imu_ng;
   double g_imu_nba;
   double g_imu_nbg;
+  double g_imu_time_back = 0.5;
 
   SE3 g_lidar_imu;
   SE3 g_odom_robo;

@@ -22,6 +22,7 @@
     lio.sensor.imu_ng: 0.1
     lio.sensor.imu_nba: 0.0001
     lio.sensor.imu_nbg: 0.0001
+    lio.sensor.imu_time_back: 0.5      # s; imu samples not newer than the last are dropped unless the stamps stay behind this long (clock reset)
 
     lio.extrinsic.lidar_imu: [-0.010514839241742317, -0.008989784841758377, 0.03735646863833463, 
                               0.9998581316050806, -0.0002258196228773494, -0.016842377168758943, 
