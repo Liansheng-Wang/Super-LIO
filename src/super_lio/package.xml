@@ -21,6 +21,7 @@
   <depend>libgoogle-glog-dev</depend>
   <depend>tbb</depend>
   <depend>nav_msgs</depend>
+  <depend>diagnostic_updater</depend>
   <depend>livox_ros_driver2</depend>
   <depend>basic</depend>
 

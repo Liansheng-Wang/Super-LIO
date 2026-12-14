@@ -180,6 +180,15 @@ void LoadParamFromRos(rclcpp::Node& node)
   node.declare_parameter<bool>("lio.output.robot", false);
   node.get_parameter("lio.output.robot", g_2_robot);
 
+  node.declare_parameter<bool>("lio.output.diagnostics", false);
+  node.get_parameter("lio.output.diagnostics", g_diagnostics);
+
+  node.declare_parameter<double>("lio.output.diag_input_timeout", 1.0);
+  node.get_parameter("lio.output.diag_input_timeout", g_diag_input_timeout);
+
+  node.declare_parameter<double>("lio.output.diag_track_timeout", 2.0);
+  node.get_parameter("lio.output.diag_track_timeout", g_diag_track_timeout);
+
   node.declare_parameter<bool>("lio.output.planner", false);
   node.get_parameter("lio.output.planner", g_planner_enable);
 
@@ -378,6 +387,66 @@ void ROSWrapper::setupIO(){
 
   tf_broadcaster_ =
       std::make_shared<tf2_ros::TransformBroadcaster>(this);
+
+  if (g_diagnostics) {
+    diag_ = std::make_unique<diagnostic_updater::Updater>(this);
+    diag_->setHardwareID("none");
+    diag_->add("estimator", this, &ROSWrapper::diagCheck);
+  }
+}
+
+
+void ROSWrapper::noteScanProcessed(double ms){
+  if (!diag_) return;
+  diag_last_processed_ = this->now().seconds();
+  ++diag_scans_done_;
+  diag_ms_sum_ += ms;
+  diag_ms_max_ = std::max(diag_ms_max_, ms);
+}
+
+
+void ROSWrapper::noteScanIn(){
+  if (!diag_) return;
+  diag_last_lidar_ = this->now().seconds();
+  ++diag_scans_in_;
+}
+
+
+void ROSWrapper::diagCheck(diagnostic_updater::DiagnosticStatusWrapper& stat){
+  using DS = diagnostic_msgs::msg::DiagnosticStatus;
+  const double now = this->now().seconds();
+  const double imu_age = diag_last_imu_ < 0.0 ? -1.0 : now - diag_last_imu_;
+  const double lidar_age = diag_last_lidar_ < 0.0 ? -1.0 : now - diag_last_lidar_;
+  // scans arrive but none is processed: since the last processed scan, or since the first scan if none yet
+  if (diag_last_lidar_ >= 0.0 && diag_first_lidar_ < 0.0) diag_first_lidar_ = diag_last_lidar_;
+  const double untracked = diag_last_lidar_ < 0.0 ? 0.0
+                         : now - (diag_last_processed_ >= 0.0 ? diag_last_processed_ : diag_first_lidar_);
+
+  stat.summary(DS::OK, "tracking");
+  if (imu_age < 0.0 || lidar_age < 0.0) {
+    stat.mergeSummary(DS::WARN, imu_age < 0.0 ? "waiting for imu" : "waiting for lidar");
+  }
+  if (imu_age > g_diag_input_timeout) {
+    stat.mergeSummaryf(DS::ERROR, "no imu for %.1f s", imu_age);
+  }
+  if (lidar_age > g_diag_input_timeout) {
+    stat.mergeSummaryf(DS::ERROR, "no lidar for %.1f s", lidar_age);
+  } else if (untracked > g_diag_track_timeout) {
+    stat.mergeSummaryf(DS::ERROR, "scans arrive but none processed for %.1f s", untracked);
+  }
+  if (lidar_buffer_.size() > 5) {
+    stat.mergeSummaryf(DS::WARN, "falling behind: %zu scans queued", lidar_buffer_.size());
+  }
+
+  stat.add("imu age s", imu_age);
+  stat.add("lidar age s", lidar_age);
+  stat.add("scans received", diag_scans_in_);
+  stat.add("scans processed", diag_scans_done_);
+  stat.add("scans queued", lidar_buffer_.size());
+  stat.add("processing ms mean", diag_scans_done_ > 0 ? diag_ms_sum_ / diag_scans_done_ : 0.0);
+  stat.add("processing ms max", diag_ms_max_);
+  diag_scans_in_ = diag_scans_done_ = 0;   // counts are per update period
+  diag_ms_sum_ = diag_ms_max_ = 0.0;
 }
 
 
@@ -394,6 +463,7 @@ void ROSWrapper::imuHandler(const sensor_msgs::msg::Imu::SharedPtr msg){
   if (!data.acc.allFinite() || !data.gyr.allFinite()) {
     return;
   }
+  if (diag_) diag_last_imu_ = this->now().seconds();
 
   if (data.secs < last_timestamp_imu_) {
     LOG(WARNING) << "imu loop back, clear buffer";
@@ -458,6 +528,7 @@ void ROSWrapper::imuHandler(const sensor_msgs::msg::Imu::SharedPtr msg){
 
 
 void ROSWrapper::livoxHandler(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg){
+  noteScanIn();   // any message, also one with no usable point (then it is not processed)
   if (msg->point_num < 10 || msg->point_num > msg->points.size()) return;
   LidarData lidar_data;
   std::size_t ptsize = msg->point_num;
@@ -484,6 +555,7 @@ void ROSWrapper::livoxHandler(const livox_ros_driver2::msg::CustomMsg::SharedPtr
 
 
 void ROSWrapper::stdMsgHandler(const sensor_msgs::msg::PointCloud2::SharedPtr msg){
+  noteScanIn();   // any message, also one with no usable point (then it is not processed)
   if (msg->width == 0 || msg->height == 0 || msg->point_step == 0 ||
       std::uint64_t{msg->width} * msg->point_step > msg->row_step ||
       msg->row_step > msg->data.size() / msg->height) {

@@ -45,5 +45,8 @@
     lio.output.map: true
     lio.output.dense: true
     lio.output.pub_step: 1
+    lio.output.diagnostics: false        # publish an estimator status on /diagnostics (1 Hz)
+    lio.output.diag_input_timeout: 1.0   # s without imu or lidar input before the status is ERROR
+    lio.output.diag_track_timeout: 2.0   # s of scans arriving without any processed before ERROR
 
     lio.eva.timer: true
